@@ -1,7 +1,9 @@
-const CACHE = "ooc-edit-v1";
+const CACHE = "ooc-edit-v3";
 const FILES = [
   "./",
   "./index.html",
+  "./download.html",
+  "./editor.html",
   "./manifest.json",
   "./ooc_icon-512.png",
   "./OOC Edit.exe"
