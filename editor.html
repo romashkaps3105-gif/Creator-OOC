@@ -1,0 +1,580 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <link rel="icon" href="ooc_icon-512.png">
+  <title>OOC Edit — code editor</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { font-family: "Segoe UI", sans-serif; background: #1e1e28; color: #eee;
+           margin: 0; min-height: 100vh; }
+    .wrap { max-width: 900px; margin: 0 auto; padding: 30px 20px; }
+    h1 { color: #ff8c00; font-size: 1.8em; margin: 0 0 4px; }
+    .tagline { color: #999; margin: 0 0 20px; }
+    a.back { color: #ffa330; text-decoration: none; font-size: 0.9em; }
+    .toolbar { display: flex; gap: 10px; margin-bottom: 12px; flex-wrap: wrap; }
+    button { background: #ff8c00; color: #1e1e28; font-weight: bold; border: none;
+             padding: 10px 22px; border-radius: 8px; cursor: pointer; font-size: 1em; }
+    button:hover { background: #ffa330; }
+    button.gray { background: #3a3a4c; color: #eee; }
+    textarea { width: 100%; height: 320px; background: #16161e; color: #ffd9a0;
+               border: 1px solid #3a3a4c; border-radius: 10px; padding: 14px;
+               font-family: Consolas, monospace; font-size: 15px; resize: vertical; }
+    #out { background: #16161e; border: 1px solid #3a3a4c; border-radius: 10px;
+           padding: 14px; margin-top: 12px; font-family: Consolas, monospace;
+           font-size: 14px; white-space: pre-wrap; min-height: 80px; color: #cde; }
+    #out .err { color: #ff6a6a; }
+    #out .echo { color: #8f8; }
+    #out .info { color: #888; }
+    #out input { background: #0d0d13; border: 1px solid #ff8c00; color: #fff;
+                 border-radius: 6px; padding: 4px 8px; font-family: Consolas, monospace;
+                 font-size: 14px; width: 60%; }
+    #ctxmenu { display: none; position: fixed; z-index: 10; background: #2a2a38;
+               border: 1px solid #3a3a4c; border-radius: 8px; padding: 6px 0;
+               min-width: 180px; box-shadow: 0 8px 24px rgba(0,0,0,0.5); }
+    #ctxmenu div { padding: 8px 16px; cursor: pointer; }
+    #ctxmenu div:hover { background: #ff8c00; color: #1e1e28; }
+    .card { background: #2a2a38; border: 1px solid #3a3a4c; border-radius: 12px;
+            padding: 18px; margin-top: 20px; }
+    .card h3 { color: #ffa330; margin-top: 0; }
+    code { background: #16161e; border-radius: 6px; padding: 2px 6px; }
+    .hint { color: #888; font-size: 0.85em; margin-top: 8px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <a class="back" href="./">← back to main page</a>
+    <h1>{ OOC Edit } — code editor</h1>
+    <p class="tagline">Write and run OOC programs right in your browser — even offline</p>
+
+    <div class="toolbar">
+      <button onclick="startProgram(false)">▶ Start</button>
+      <button onclick="startProgram(true)">▶ Start and save</button>
+      <button class="gray" onclick="saveFile()">⬇ Save</button>
+      <button class="gray" onclick="clearOut()">Clear output</button>
+      <button class="gray" onclick="loadExample()">Example</button>
+    </div>
+
+    <textarea id="code" spellcheck="false">install_lib(print)
+
+printers("Hello!")
+</textarea>
+
+    <div id="out">Program output will appear here. Press Start or Ctrl+Enter. Right-click the code for Start / Start and save.</div>
+
+    <div class="card">
+      <h3>OOC cheat sheet</h3>
+      <p><code>printers("text")</code>, as well as <code>{variable}</code> (if you want),
+         outputs what you wrote to the place "text" (if you want) and what you wrote
+         to the variable with the input command (more on this below).</p>
+      <p>The <code>input</code> command works only with the <code>install_lib(print)</code>
+         command, which is placed at the very beginning.</p>
+      <p><code>input</code> is the command you need to write to continue. By the way, if you
+         write <code>{variable}</code> at the beginning (it can be any), then when you write
+         <code>printers("text {variable}")</code> (you can also put anything in place of
+         "text" and "variable"), <code>printers</code> can output not only what's in place
+         of "text", but also whatever you wrote in <code>input</code>.</p>
+      <p>And <code>_</code> is just a message, for example: <code>_hello, hmdjsk,</code>
+         so it won't be considered code and it… in short, it just skips whatever comes
+         before <code>_</code>.</p>
+    </div>
+
+    <p class="hint">Your code is saved automatically in the browser — it won't be lost when you close the page.</p>
+  </div>
+
+  <div id="ctxmenu">
+    <div onclick="startProgram(false)">▶ Start</div>
+    <div onclick="startProgram(true)">▶ Start and save</div>
+  </div>
+
+<script>
+// ---------- OOC interpreter (port of the Java version) ----------
+
+const VARS = {};
+const LIBS = new Set();
+const FUNCS = {};
+const FUNCPARAMS = {};
+let LOCALS = [];
+const FN2LIB = {};
+let CALL_DEPTH = 0;
+let RUNNING = false;
+
+const BUILTIN = {
+  sqrt:  a => Math.sqrt(num(a[0])),
+  abs:   a => Math.abs(num(a[0])),
+  sin:   a => Math.sin(num(a[0])),
+  cos:   a => Math.cos(num(a[0])),
+  pow:   a => Math.pow(num(a[0]), num(a[1])),
+  floor: a => Math.floor(num(a[0]))
+};
+
+class OocError extends Error {}
+function oocErr(m) { throw new OocError(m); }
+
+function out(s, cls) {
+  const el = document.getElementById("out");
+  const span = document.createElement("span");
+  if (cls) span.className = cls;
+  span.textContent = s + "\n";
+  el.appendChild(span);
+  el.scrollTop = el.scrollHeight;
+}
+
+function readLines(src) {
+  const lines = [];
+  for (const raw of src.split("\n")) {
+    const t = raw.trim();
+    if (t === "" || t.startsWith("_")) continue;
+    lines.push(t);
+  }
+  return lines;
+}
+
+function installLib(name) {
+  if (LIBS.has(name)) return;
+  if (name === "print") { LIBS.add(name); return; }
+  if (name === "math") {
+    LIBS.add(name);
+    for (const fn of Object.keys(BUILTIN)) FN2LIB[fn] = "math";
+    return;
+  }
+  oocErr("library '" + name + "' is not supported in the browser version: Java libraries work only in the desktop app");
+}
+
+function hasFunction(name) {
+  return FUNCS[name] !== undefined || FN2LIB[name] !== undefined;
+}
+
+async function invokeAny(name, args) {
+  if (FUNCS[name] !== undefined) return await callFunction(name, args);
+  const lib = FN2LIB[name];
+  if (lib === undefined) oocErr("unknown function: " + name);
+  return BUILTIN[name](args);
+}
+
+async function callFunction(name, args) {
+  if (++CALL_DEPTH > 200) { CALL_DEPTH--; oocErr("recursion too deep in " + name); }
+  const params = FUNCPARAMS[name];
+  const local = {};
+  for (let i = 0; i < params.length && i < args.length; i++) local[params[i]] = args[i];
+  LOCALS.push(local);
+  try {
+    await exec(FUNCS[name], 0, FUNCS[name].length);
+  } catch (e) {
+    LOCALS.pop(); CALL_DEPTH--;
+    if (e && e.__oocReturn) return e.value;
+    throw e;
+  }
+  LOCALS.pop(); CALL_DEPTH--;
+  return undefined;
+}
+
+async function exec(lines, from, to) {
+  let i = from;
+  while (i < to) {
+    const line = lines[i];
+    if (line === "end" || line === "else") return i;
+
+    if (line === "if" || line.startsWith("if ")) {
+      let cond = line.substring(2).trim();
+      if (cond.endsWith("then")) cond = cond.slice(0, -4).trim();
+      const end = findEnd(lines, i + 1, to);
+      const els = findElse(lines, i + 1, end);
+      if (truthy(await evalExpr(cond))) await exec(lines, i + 1, els === -1 ? end : els);
+      else if (els !== -1) await exec(lines, els + 1, end);
+      i = end + 1;
+
+    } else if (line === "while" || line.startsWith("while ")) {
+      let cond = line.substring(5).trim();
+      if (cond.endsWith("do")) cond = cond.slice(0, -2).trim();
+      const end = findEnd(lines, i + 1, to);
+      let guard = 0;
+      while (truthy(await evalExpr(cond))) {
+        if (++guard > 100000) oocErr("looks like an infinite loop");
+        await exec(lines, i + 1, end);
+      }
+      i = end + 1;
+
+    } else if (line === "func" || line.startsWith("func ")) {
+      const sig = line.substring(4).trim();
+      const lp = sig.indexOf("("), rp = sig.lastIndexOf(")");
+      if (lp < 0 || rp < lp) oocErr("bad func: " + line);
+      const name = sig.substring(0, lp).trim();
+      const ps = sig.substring(lp + 1, rp).trim();
+      const params = ps === "" ? [] : ps.split(",").map(x => x.trim());
+      const end = findEnd(lines, i + 1, to);
+      FUNCS[name] = lines.slice(i + 1, end);
+      FUNCPARAMS[name] = params;
+      i = end + 1;
+
+    } else if (line === "return" || line.startsWith("return ")) {
+      throw { __oocReturn: true, value: line === "return" ? undefined : await evalExpr(line.substring(6).trim()) };
+
+    } else if (line.startsWith("install(") && line.endsWith(")")) {
+      installLib(line.slice(8, -1).trim()); i++;
+
+    } else if (line.startsWith("install_lib(") && line.endsWith(")")) {
+      installLib(line.slice(12, -1).trim()); i++;
+
+    } else if (line.startsWith("printers(") && line.endsWith(")")) {
+      if (hasFunction("printers")) {
+        await invokeAny("printers", await parseArgs(line.slice(9, -1)));
+      } else {
+        if (!LIBS.has("print"))
+          oocErr("library 'print' is not installed: add install_lib(print)");
+        const inner = line.slice(9, -1).trim();
+        out(inner === "" || inner === '""' ? "" : fmt(await evalExpr(inner)));
+      }
+      i++;
+
+    } else if (line.includes("= input(")) {
+      const eq = line.indexOf("=");
+      let lhs = line.substring(0, eq).trim();
+      if (lhs.startsWith("{")) lhs = lhs.slice(1).trim();
+      if (lhs.endsWith("}")) lhs = lhs.slice(0, -1).trim();
+      const val = await askInput();
+      assign(lhs, val !== "" && !isNaN(Number(val)) ? Number(val) : val);
+      i++;
+
+    } else if (line.includes("=") && !line.includes("==")) {
+      const eq = line.indexOf("=");
+      let lhs = line.substring(0, eq).trim();
+      if (lhs.startsWith("{")) lhs = lhs.slice(1).trim();
+      if (lhs.endsWith("}")) lhs = lhs.slice(0, -1).trim();
+      assign(lhs, await evalExpr(line.substring(eq + 1).trim()));
+      i++;
+
+    } else if (line.includes("(") && line.endsWith(")")) {
+      const lp = line.indexOf("(");
+      const name = line.substring(0, lp).trim();
+      if (hasFunction(name)) {
+        await invokeAny(name, await parseArgs(line.substring(lp + 1, line.length - 1)));
+        i++;
+      } else {
+        oocErr("unknown command: " + line);
+      }
+
+    } else {
+      oocErr("unknown command: " + line);
+    }
+  }
+  return to;
+}
+
+function assign(name, value) {
+  const top = LOCALS[LOCALS.length - 1];
+  if (top !== undefined && name in top) top[name] = value;
+  else VARS[name] = value;
+}
+
+function askInput() {
+  return new Promise((resolve) => {
+    const el = document.getElementById("out");
+    const row = document.createElement("div");
+    row.textContent = "> ";
+    const inp = document.createElement("input");
+    row.appendChild(inp);
+    el.appendChild(row);
+    el.scrollTop = el.scrollHeight;
+    inp.focus();
+    inp.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        const v = inp.value.trim();
+        row.remove();
+        out("> " + v, "echo");
+        resolve(v);
+      }
+    });
+  });
+}
+
+async function parseArgs(s) {
+  if (s.trim() === "") return [];
+  const tk = { t: lex(s), pos: 0 };
+  const outArgs = [await parseCompare(tk)];
+  while (peek(tk) === "OP:,") {
+    tk.pos++;
+    outArgs.push(await parseCompare(tk));
+  }
+  return outArgs;
+}
+function peek(tk) { return tk.pos < tk.t.length ? tk.t[tk.pos] : undefined; }
+
+function findEnd(lines, from, to) {
+  let depth = 0;
+  for (let i = from; i < to; i++) {
+    const l = lines[i];
+    if (l === "if" || l.startsWith("if ") || l === "while" || l.startsWith("while ")
+        || l === "func" || l.startsWith("func ")) depth++;
+    else if (l === "end") { if (depth === 0) return i; depth--; }
+  }
+  oocErr("end not found for block");
+}
+
+function findElse(lines, from, to) {
+  let depth = 0;
+  for (let i = from; i < to; i++) {
+    const l = lines[i];
+    if (l === "if" || l.startsWith("if ") || l === "while" || l.startsWith("while ")
+        || l === "func" || l.startsWith("func ")) depth++;
+    else if (l === "end") { if (depth === 0) return -1; depth--; }
+    else if (l === "else" && depth === 0) return i;
+  }
+  return -1;
+}
+
+async function evalExpr(expr) {
+  const tk = { t: lex(expr), pos: 0 };
+  const v = await parseCompare(tk);
+  if (tk.pos < tk.t.length) oocErr("extra symbol: " + expr);
+  return v;
+}
+
+function lex(s) {
+  const res = [];
+  let i = 0;
+  while (i < s.length) {
+    const c = s[i];
+    if (/\s/.test(c)) { i++; continue; }
+    if (c === '"') {
+      let sb = ""; i++;
+      while (i < s.length && s[i] !== '"') {
+        if (s[i] === "{") {
+          let name = ""; i++;
+          while (i < s.length && s[i] !== "}" && s[i] !== '"') name += s[i++];
+          if (i >= s.length || s[i] !== "}") oocErr("unclosed } in string");
+          i++;
+          sb += fmt(lookup(name.trim()));
+        } else sb += s[i++];
+      }
+      if (i >= s.length) oocErr("unclosed quote");
+      i++;
+      res.push("STR:" + sb);
+    } else if (/[a-zA-Zа-яА-ЯёЁ_]/.test(c)) {
+      let sb = "";
+      while (i < s.length && /[a-zA-Zа-яА-ЯёЁ0-9_]/.test(s[i])) sb += s[i++];
+      res.push("ID:" + sb);
+    } else if (/[0-9]/.test(c)) {
+      let sb = "";
+      while (i < s.length && /[0-9.]/.test(s[i])) sb += s[i++];
+      res.push("NUM:" + sb);
+    } else {
+      const two = s.substring(i, i + 2);
+      if (["==", "!=", ">=", "<="].includes(two)) { res.push("OP:" + two); i += 2; }
+      else { res.push("OP:" + c); i++; }
+    }
+  }
+  return res;
+}
+
+function lookup(name) {
+  for (let j = LOCALS.length - 1; j >= 0; j--)
+    if (name in LOCALS[j]) return LOCALS[j][name];
+  if (name in VARS) return VARS[name];
+  oocErr("unknown variable: " + name);
+}
+
+async function parseCompare(tk) {
+  let l = await parseAdd(tk);
+  while (peek(tk) !== undefined && peek(tk).startsWith("OP:") && isCmp(peek(tk).substring(3))) {
+    const op = tk.t[tk.pos++].substring(3);
+    l = compare(l, await parseAdd(tk), op);
+  }
+  return l;
+}
+function isCmp(op) { return ["==", "!=", "<", ">", "<=", ">="].includes(op); }
+
+async function parseAdd(tk) {
+  let l = await parseMul(tk);
+  while (peek(tk) !== undefined && peek(tk).startsWith("OP:")
+         && (peek(tk).substring(3) === "+" || peek(tk).substring(3) === "-")) {
+    const op = tk.t[tk.pos++].substring(3);
+    const r = await parseMul(tk);
+    if (op === "+") l = (typeof l === "string" || typeof r === "string") ? fmt(l) + fmt(r) : num(l) + num(r);
+    else l = num(l) - num(r);
+  }
+  return l;
+}
+
+async function parseMul(tk) {
+  let l = await parseUnary(tk);
+  while (peek(tk) !== undefined && peek(tk).startsWith("OP:")
+         && "*/%".includes(peek(tk).substring(3))) {
+    const op = tk.t[tk.pos++].substring(3);
+    const r = await parseUnary(tk);
+    if (op === "*") l = num(l) * num(r);
+    else if (op === "/") l = num(l) / num(r);
+    else l = num(l) % num(r);
+  }
+  return l;
+}
+
+async function parseUnary(tk) {
+  const p = peek(tk);
+  if (p !== undefined && p.startsWith("OP:")
+      && (p.substring(3) === "-" || p.substring(3) === "not")) {
+    const op = tk.t[tk.pos++].substring(3);
+    const v = await parseUnary(tk);
+    return op === "-" ? -num(v) : (truthy(v) ? 0 : 1);
+  }
+  return parsePrimary(tk);
+}
+
+async function parsePrimary(tk) {
+  const t = peek(tk);
+  if (t === undefined) oocErr("expression ended unexpectedly");
+  tk.pos++;
+  if (t.startsWith("NUM:")) return Number(t.substring(4));
+  if (t.startsWith("STR:")) return t.substring(4);
+  if (t === "OP:(") {
+    const v = await parseCompare(tk);
+    if (peek(tk) === undefined || peek(tk) !== "OP:)") oocErr("expected )");
+    tk.pos++;
+    return v;
+  }
+  if (t.startsWith("ID:")) {
+    const name = t.substring(3);
+    if (name === "true") return 1;
+    if (name === "false") return 0;
+    if (peek(tk) === "OP:(" && hasFunction(name)) {
+      tk.pos++;
+      const args = [];
+      if (peek(tk) !== undefined && peek(tk) !== "OP:)") {
+        args.push(await parseCompare(tk));
+        while (peek(tk) === "OP:,") {
+          tk.pos++;
+          args.push(await parseCompare(tk));
+        }
+      }
+      if (peek(tk) === undefined || peek(tk) !== "OP:)")
+        oocErr("expected ) in call of " + name);
+      tk.pos++;
+      return await invokeAny(name, args);
+    }
+    return lookup(name);
+  }
+  oocErr("cannot understand token: " + t);
+}
+
+function num(v) {
+  if (typeof v === "number") return v;
+  const n = Number(String(v));
+  if (isNaN(n)) oocErr("expected a number, got: " + v);
+  return n;
+}
+
+function truthy(v) {
+  if (typeof v === "boolean") return v;
+  if (typeof v === "number") return v !== 0;
+  return String(v) === "true";
+}
+
+function fmt(v) {
+  if (v === undefined || v === null) return "";
+  return String(v);
+}
+
+function compare(l, r, op) {
+  let res;
+  if (typeof l === "string" || typeof r === "string") {
+    const a = fmt(l), b = fmt(r);
+    res = op === "==" ? a === b : op === "!=" ? a !== b :
+          op === "<"  ? a < b  : op === ">"  ? a > b :
+          op === "<=" ? a <= b : a >= b;
+  } else {
+    const a = num(l), b = num(r);
+    res = op === "==" ? a === b : op === "!=" ? a !== b :
+          op === "<"  ? a < b  : op === ">"  ? a > b :
+          op === "<=" ? a <= b : a >= b;
+  }
+  return res ? 1 : 0;
+}
+
+// ---------- UI: запуск, сохранение, меню ПКМ ----------
+
+async function startProgram(needSave) {
+  hideMenu();
+  if (RUNNING) return;
+  if (needSave) saveFile();
+  RUNNING = true;
+
+  for (const k of Object.keys(VARS)) delete VARS[k];
+  LIBS.clear();
+  for (const k of Object.keys(FUNCS)) delete FUNCS[k];
+  for (const k of Object.keys(FUNCPARAMS)) delete FUNCPARAMS[k];
+  for (const k of Object.keys(FN2LIB)) delete FN2LIB[k];
+  LOCALS = [];
+  CALL_DEPTH = 0;
+
+  const el = document.getElementById("out");
+  el.innerHTML = "";
+  out("OOC 1.1");
+  const src = document.getElementById("code").value;
+  try {
+    const lines = readLines(src);
+    await exec(lines, 0, lines.length);
+    if (!el.textContent.trim()) out("(the program printed nothing)");
+  } catch (e) {
+    out(e instanceof OocError ? "Error: " + e.message
+                              : "Interpreter error: " + e.message, "err");
+  }
+  RUNNING = false;
+}
+
+function saveFile() {
+  const src = document.getElementById("code").value;
+  const name = prompt("Save as file name:", "program.ooc");
+  if (!name) return;
+  const blob = new Blob([src], { type: "text/plain" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = name.endsWith(".ooc") ? name : name + ".ooc";
+  a.click();
+  URL.revokeObjectURL(a.href);
+  out("Saved: " + a.download, "info");
+}
+
+function clearOut() {
+  document.getElementById("out").textContent = "Program output will appear here.";
+}
+
+function loadExample() {
+  document.getElementById("code").value =
+`install_lib(print)
+
+printers("Hello! What's your name?")
+{ name } = input("")
+printers("Hello, {name}!")
+`;
+}
+
+// меню по правой кнопке
+const menu = document.getElementById("ctxmenu");
+const editorEl = document.getElementById("code");
+
+editorEl.addEventListener("contextmenu", (e) => {
+  e.preventDefault();
+  menu.style.display = "block";
+  menu.style.left = e.clientX + "px";
+  menu.style.top = e.clientY + "px";
+});
+
+document.addEventListener("click", hideMenu);
+function hideMenu() { menu.style.display = "none"; }
+
+// автосохранение
+const saved = localStorage.getItem("ooc_code");
+if (saved !== null) editorEl.value = saved;
+let saveTimer;
+editorEl.addEventListener("input", () => {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => localStorage.setItem("ooc_code", editorEl.value), 500);
+});
+
+document.addEventListener("keydown", (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.key === "Enter") { e.preventDefault(); startProgram(true); }
+});
+</script>
+</body>
+</html>
