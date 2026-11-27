@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <link rel="manifest" href="manifest.json">
+  <link rel="icon" href="ooc_icon-512.png">
+  <title>OOC Edit — download</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { font-family: "Segoe UI", sans-serif; background: #1e1e28; color: #eee;
+           margin: 0; min-height: 100vh; }
+    .wrap { max-width: 700px; margin: 0 auto; padding: 60px 20px; }
+    h1 { color: #ff8c00; font-size: 2.4em; margin: 0; }
+    h1 .braces { color: #fff; }
+    h2 { color: #ffa330; margin-top: 0; }
+    .tagline { color: #999; margin-top: 6px; }
+    .card { background: #2a2a38; border: 1px solid #3a3a4c; border-radius: 14px;
+            padding: 24px; margin: 24px 0; text-align: center; }
+    .card.left { text-align: left; }
+    .btn { display: inline-block; background: #ff8c00; color: #1e1e28;
+           font-weight: bold; padding: 16px 36px; border-radius: 10px;
+           text-decoration: none; font-size: 1.2em; }
+    .btn:hover { background: #ffa330; }
+    code { background: #16161e; border-radius: 6px; padding: 2px 6px; }
+    ol li { margin: 8px 0; }
+    #status { color: #888; font-size: 0.9em; margin-top: 30px; text-align: center; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+
+    <h1><span class="braces">{</span> OOC Edit <span class="braces">}</span></h1>
+    <p class="tagline">A code editor for the OOC programming language</p>
+
+    <div class="card">
+      <h2>Download OOC Edit</h2>
+      <p>One exe file. Write and run OOC programs on your computer.</p>
+      <a class="btn" href="OOC Edit.exe" download>⬇ Download OOC Edit</a>
+    </div>
+
+    <div class="card left">
+      <h2>How to install</h2>
+      <ol>
+        <li>Download <code>OOC Edit.exe</code> using the button above.</li>
+        <li>Run the file with a double click.</li>
+        <li>If Windows warns you about an "unknown publisher", click
+            "More info" → "Run anyway".</li>
+      </ol>
+    </div>
+
+    <div class="card left">
+      <h2>Works offline</h2>
+      <p>This site is a PWA: after the first visit it is saved to the cache and opens
+         even without internet. The <code>OOC Edit.exe</code> file is cached too,
+         so you can download it offline — if you have opened this site at least once before.</p>
+    </div>
+
+    <p id="status">Checking network...</p>
+  </div>
+
+  <script>
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.register("sw.js");
+    }
+    function updateStatus() {
+      document.getElementById("status").textContent = navigator.onLine
+        ? "You are online ✅"
+        : "You are offline — but the site fully works 🔌";
+    }
+    window.addEventListener("online", updateStatus);
+    window.addEventListener("offline", updateStatus);
+    updateStatus();
+  </script>
+</body>
+</html>
